@@ -52,6 +52,9 @@ credentials.json
 # LangGraph API
 .langgraph_api
 
+# Local PoC runtime logs
+.local_logs/
+
 **/.claude/settings.local.json
 
 # Test traces

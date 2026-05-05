@@ -30,6 +30,7 @@ LANGSMITH_HOST_API_URL = os.environ.get("LANGSMITH_HOST_API_URL", "https://api.h
 GITHUB_OAUTH_PROVIDER_ID = os.environ.get("GITHUB_OAUTH_PROVIDER_ID", "")
 X_SERVICE_AUTH_JWT_SECRET = os.environ.get("X_SERVICE_AUTH_JWT_SECRET", "")
 USER_ID_API_KEY_MAP = os.environ.get("USER_ID_API_KEY_MAP", "")
+GITHUB_AUTH_MODE = os.environ.get("GITHUB_AUTH_MODE", "").strip().lower()
 
 logger.debug(
     "Auth env snapshot: LANGSMITH_API_KEY_PROD=%s LANGSMITH_ENDPOINT=%s "
@@ -44,11 +45,17 @@ logger.debug(
 def is_bot_token_only_mode() -> bool:
     """Check if we're in bot-token-only mode.
 
-    This is the case when LANGSMITH_API_KEY_PROD is set (deployed) but neither
-    X_SERVICE_AUTH_JWT_SECRET nor USER_ID_API_KEY_MAP is configured, meaning we
-    can't resolve per-user GitHub OAuth tokens. In this mode the GitHub App
-    installation token is used for all git operations instead.
+    Shopizer PoC change: GITHUB_AUTH_MODE=bot explicitly enables GitHub App
+    bot-token mode without requiring a LangSmith account.
+
+    Previous behavior was only:
+    return bool(LANGSMITH_API_KEY and not X_SERVICE_AUTH_JWT_SECRET and not USER_ID_API_KEY_MAP)
+
+    That fallback is preserved for upstream compatibility.
     """
+    if GITHUB_AUTH_MODE == "bot":
+        return True
+
     return bool(LANGSMITH_API_KEY and not X_SERVICE_AUTH_JWT_SECRET and not USER_ID_API_KEY_MAP)
 
 
@@ -346,8 +353,7 @@ async def _resolve_bot_installation_token(thread_id: str) -> tuple[str, str]:
     bot_token = await get_github_app_installation_token()
     if not bot_token:
         raise RuntimeError(
-            "Bot-token-only mode is active (LANGSMITH_API_KEY_PROD set without "
-            "X_SERVICE_AUTH_JWT_SECRET) but the GitHub App is not configured. "
+            "Bot-token-only mode is active but the GitHub App is not configured. "
             "Set GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, and GITHUB_APP_INSTALLATION_ID."
         )
     logger.info(
@@ -363,9 +369,9 @@ async def resolve_github_token(config: RunnableConfig, thread_id: str) -> tuple[
     Routes to the correct auth method depending on whether the run was
     triggered from GitHub (login-based) or Linear/Slack (email-based).
 
-    In bot-token-only mode (LANGSMITH_API_KEY_PROD set without
-    X_SERVICE_AUTH_JWT_SECRET), the GitHub App installation token is used
-    for all operations instead of per-user OAuth tokens.
+    In bot-token-only mode, the GitHub App installation token is used for all
+    operations instead of per-user OAuth tokens. Set GITHUB_AUTH_MODE=bot for
+    the local Shopizer PoC path without LangSmith account dependency.
 
     Returns:
         (github_token, new_encrypted) tuple.

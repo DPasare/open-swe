@@ -98,6 +98,38 @@ def test_github_webhook_accepts_issue_events(monkeypatch) -> None:
     assert called["event_type"] == "issues"
 
 
+def test_github_webhook_accepts_shopizer_agent_issue_tag(monkeypatch) -> None:
+    called: dict[str, object] = {}
+
+    async def fake_process_github_issue(payload: dict[str, object], event_type: str) -> None:
+        called["payload"] = payload
+        called["event_type"] = event_type
+
+    monkeypatch.setattr(webapp, "process_github_issue", fake_process_github_issue)
+    monkeypatch.setattr(webapp, "GITHUB_WEBHOOK_SECRET", _TEST_WEBHOOK_SECRET)
+
+    client = TestClient(webapp.app)
+    response = _post_github_webhook(
+        client,
+        "issues",
+        {
+            "action": "opened",
+            "issue": {
+                "id": 12345,
+                "number": 42,
+                "title": "@shopizer-agent inspect the checkout flow",
+                "body": "Do not modify code.",
+            },
+            "repository": {"owner": {"login": "langchain-ai"}, "name": "open-swe"},
+            "sender": {"login": "octocat"},
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "accepted"
+    assert called["event_type"] == "issues"
+
+
 def test_github_webhook_ignores_issue_events_without_body_or_title_change(monkeypatch) -> None:
     called = False
 
@@ -148,6 +180,33 @@ def test_github_webhook_accepts_issue_comment_events(monkeypatch) -> None:
         {
             "issue": {"id": 12345, "number": 42, "title": "Fix the flaky test"},
             "comment": {"body": "@openswe please handle this"},
+            "repository": {"owner": {"login": "langchain-ai"}, "name": "open-swe"},
+            "sender": {"login": "octocat"},
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "accepted"
+    assert called["event_type"] == "issue_comment"
+
+
+def test_github_webhook_accepts_shopizer_agent_issue_comment_tag(monkeypatch) -> None:
+    called: dict[str, object] = {}
+
+    async def fake_process_github_issue(payload: dict[str, object], event_type: str) -> None:
+        called["payload"] = payload
+        called["event_type"] = event_type
+
+    monkeypatch.setattr(webapp, "process_github_issue", fake_process_github_issue)
+    monkeypatch.setattr(webapp, "GITHUB_WEBHOOK_SECRET", _TEST_WEBHOOK_SECRET)
+
+    client = TestClient(webapp.app)
+    response = _post_github_webhook(
+        client,
+        "issue_comment",
+        {
+            "issue": {"id": 12345, "number": 42, "title": "Inspect checkout"},
+            "comment": {"body": "@shopizer-agent please inspect this"},
             "repository": {"owner": {"login": "langchain-ai"}, "name": "open-swe"},
             "sender": {"login": "octocat"},
         },

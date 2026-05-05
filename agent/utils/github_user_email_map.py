@@ -5,6 +5,9 @@ Add entries here as:
 """
 
 GITHUB_USER_EMAIL_MAP: dict[str, str] = {
+    # Shopizer PoC local development user. In bot-token-only mode this only
+    # enables the trigger; per-user OAuth later needs the real LangSmith email.
+    "DPasare": "dan.pasare@randstaddigital.com",
     "aran-yogesh": "yogesh.mahendran@langchain.dev",
     "AaryanPotdar": "aaryan.potdar@langchain.dev",
     "agola11": "ankush@langchain.dev",
