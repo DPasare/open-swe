@@ -22,6 +22,12 @@ def _compose_langsmith_project_url() -> str:
 
 def get_langsmith_trace_url(thread_id: str) -> str | None:
     """Build the LangSmith thread URL for a given thread ID."""
+    if not os.environ.get("LANGSMITH_TENANT_ID_PROD") or not os.environ.get(
+        "LANGSMITH_TRACING_PROJECT_ID_PROD"
+    ):
+        logger.debug("LangSmith trace URL unavailable; tracing project is not configured")
+        return None
+
     try:
         project_url = _compose_langsmith_project_url()
         return f"{project_url}/t/{thread_id}"

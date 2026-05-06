@@ -595,8 +595,11 @@ async def process_linear_issue(  # noqa: PLR0912, PLR0915
         if user_name
         else ""
     )
+    target_repository_instruction = _target_repository_instruction(repo_config)
     prompt = (
         f"Please work on the following issue:\n\n"
+        f"## Repository: {_repo_full_name(repo_config)}\n\n"
+        f"{target_repository_instruction}\n"
         f"## Title: {title}\n\n"
         f"{triggered_by_line}"
         f"## Linear Ticket: {identifier} - Ticket ID: {issue_id}\n\n"
@@ -1120,6 +1123,38 @@ def _build_github_issue_comments_text(comments: list[dict[str, Any]]) -> str:
     return "\n\n## Comments:\n" + "".join(lines)
 
 
+def _repo_full_name(repo_config: dict[str, str]) -> str:
+    """Return owner/name for a repository config."""
+    return f"{repo_config.get('owner')}/{repo_config.get('name')}"
+
+
+def _target_repository_instruction(repo_config: dict[str, str]) -> str:
+    """Build instructions that keep the agent focused on the triggered repo."""
+    repo_name = repo_config.get("name", "")
+    repo_full_name = _repo_full_name(repo_config)
+    if repo_name:
+        return (
+            "## Target Repository Rules:\n"
+            f"- The target repository is `{repo_full_name}`.\n"
+            f"- If a `{repo_name}` directory exists in the workspace, analyze that "
+            "directory only. If it does not exist, clone the target repository into "
+            f"a directory named `{repo_name}` and analyze that directory only.\n"
+            "- Do not infer the target from the current working directory or from "
+            "sibling directories. Do not analyze the Open SWE application repository "
+            "unless it is the target repository named above.\n"
+            "- Before posting a final answer, verify that the files used as evidence "
+            "belong to the target repository.\n"
+        )
+
+    return (
+        "## Target Repository Rules:\n"
+        f"- The target repository is `{repo_full_name}`.\n"
+        "- Do not infer the target from the current working directory or from sibling "
+        "directories. Before posting a final answer, verify that the files used as "
+        "evidence belong to the target repository.\n"
+    )
+
+
 def build_github_issue_prompt(
     repo_config: dict[str, str],
     issue_number: int,
@@ -1136,35 +1171,93 @@ def build_github_issue_prompt(
     comments_text = _build_github_issue_comments_text(comments)
     sanitized_title = sanitize_github_comment_body(title)
     formatted_body = format_github_comment_body_for_prompt(issue_author or github_login, body)
+    github_comment_instruction = _github_issue_comment_instruction(issue_number, repo_config)
+    target_repository_instruction = _target_repository_instruction(repo_config)
     return (
         "Please work on the following GitHub issue:\n\n"
-        f"## Repository: {repo_config.get('owner')}/{repo_config.get('name')}\n\n"
+        f"## Repository: {_repo_full_name(repo_config)}\n\n"
+        f"{target_repository_instruction}\n"
         f"{triggered_by_line}"
         f"## GitHub Issue: #{issue_number} - Issue ID: {issue_id}\n\n"
         f"## Title: {sanitized_title}\n\n"
         f"## Description:\n{formatted_body}\n"
         f"{comments_text}\n\n"
         "Please analyze this issue and implement the necessary changes. "
-        "When you need to communicate on GitHub, use `GH_TOKEN=dummy gh issue comment` "
-        "with the issue number."
+        f"{github_comment_instruction}"
     )
 
 
-def build_github_issue_followup_prompt(github_login: str, comment_body: str) -> str:
+def _github_issue_comment_instruction(
+    issue_number: int, repo_config: dict[str, str] | None = None
+) -> str:
+    """Build a sandbox-appropriate GitHub issue comment instruction."""
+    repo_arg = ""
+    if repo_config:
+        repo_full_name = _repo_full_name(repo_config)
+        if repo_full_name != "/":
+            repo_arg = f" --repo {repo_full_name}"
+
+    response_file = f"github-issue-{issue_number}-response.md"
+    command = f"gh issue comment {issue_number}{repo_arg} --body-file {response_file}"
+    write_instruction = (
+        f"response to `{response_file}` in the current working directory, then run "
+    )
+    if os.getenv("SANDBOX_TYPE") == "local":
+        return (
+            "When you need to communicate on GitHub, write the complete Markdown "
+            f"{write_instruction}`{command}`. The sandbox "
+            "already has GitHub authentication configured in the environment; do not "
+            "prefix commands with inline token assignments. Do not use inline "
+            "`--body \"...\"` for multiline comments. Do not use shell here-documents; "
+            "create the response file with the available filesystem or shell method "
+            "that is valid for the current operating system. Only finish after the "
+            "comment command succeeds."
+        )
+
+    return (
+        "When you need to communicate on GitHub, write the complete Markdown "
+        f"{write_instruction}`GH_TOKEN=dummy {command}`. Do not use inline "
+        "`--body \"...\"` for multiline comments. Do not use shell here-documents; "
+        "create the response file with the available filesystem or shell method "
+        "that is valid for the current operating system. Only finish after the "
+        "comment command succeeds."
+    )
+
+
+def build_github_issue_followup_prompt(
+    github_login: str,
+    comment_body: str,
+    issue_number: int,
+    repo_config: dict[str, str] | None = None,
+) -> str:
     """Build the prompt for a follow-up GitHub issue comment."""
     return (
         f"**{github_login}:**\n{format_github_comment_body_for_prompt(github_login, comment_body)}"
+        "\n\n"
+        f"{_github_issue_comment_instruction(issue_number, repo_config)}"
     )
 
 
-def build_github_issue_update_prompt(github_login: str, title: str, body: str) -> str:
+def build_github_issue_update_prompt(
+    github_login: str,
+    title: str,
+    body: str,
+    issue_number: int | None = None,
+    repo_config: dict[str, str] | None = None,
+) -> str:
     """Build the prompt for a follow-up GitHub issue title/body update."""
     sanitized_title = sanitize_github_comment_body(title)
     formatted_body = format_github_comment_body_for_prompt(github_login, body)
+    comment_instruction = (
+        "\n\n" + _github_issue_comment_instruction(issue_number, repo_config)
+        if issue_number is not None
+        else ""
+    )
     return (
         f"**{github_login}:** updated the GitHub issue title/body.\n\n"
         f"Title: {sanitized_title}\n\n"
         f"Description:\n{formatted_body}"
+        f"{comment_instruction}"
     )
 
 
@@ -1393,9 +1486,17 @@ async def process_github_issue(payload: dict[str, Any], event_type: str) -> None
             prompt = build_github_issue_followup_prompt(
                 comment.get("user", {}).get("login", github_login) or github_login,
                 comment.get("body", ""),
+                issue_number,
+                repo_config,
             )
         else:
-            prompt = build_github_issue_update_prompt(github_login, title, description)
+            prompt = build_github_issue_update_prompt(
+                github_login,
+                title,
+                description,
+                issue_number,
+                repo_config,
+            )
     else:
         comments = await fetch_issue_comments(
             repo_config, issue_number, token=github_token or app_token
