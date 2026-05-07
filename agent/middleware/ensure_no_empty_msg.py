@@ -27,6 +27,15 @@ def check_if_model_messaged_user(messages: list[AnyMessage]) -> bool:
     return False
 
 
+def check_if_linear_comment_posted(messages: list[AnyMessage]) -> bool:
+    """Return true after a Linear comment tool call succeeds."""
+    for msg in messages:
+        if msg.type != "tool" or msg.name != "linear_comment":
+            continue
+        return not _looks_like_failed_command_output(_get_text(msg))
+    return False
+
+
 def _stringify_tool_calls(message: AnyMessage) -> str:
     tool_calls = getattr(message, "tool_calls", None) or []
     if not tool_calls:
@@ -106,19 +115,25 @@ def _get_text(message: AnyMessage) -> str:
 
 
 def _linear_completion_instruction(runtime: Runtime) -> str:
+    ticket_id = _linear_completion_context(runtime)
+    if not ticket_id:
+        return ""
+
+    return (
+        " This is a Linear-triggered task. Before ending, call "
+        f"`linear_comment` with ticket_id `{ticket_id}` and the final summary. "
+        "Do not claim the Linear reply was posted until that tool call succeeds."
+    )
+
+
+def _linear_completion_context(runtime: Runtime) -> str | None:
     context = getattr(runtime, "context", None)
     linear_issue = {}
     if isinstance(context, dict):
         linear_issue = context.get("linear_issue") or {}
 
     ticket_id = linear_issue.get("id") if isinstance(linear_issue, dict) else None
-    if not ticket_id:
-        return ""
-
-    return (
-        " If this is a Linear-triggered task and you have the answer, call "
-        f"`linear_comment` with ticket_id `{ticket_id}` and the final summary."
-    )
+    return ticket_id if isinstance(ticket_id, str) and ticket_id else None
 
 
 def _github_issue_completion_context(runtime: Runtime) -> tuple[int | None, str | None]:
@@ -167,7 +182,12 @@ def ensure_no_empty_msg(state: AgentState, runtime: Runtime) -> dict[str, Any] |
     if not has_tool_calls and not has_contents:
         messages_since_last_human = get_every_message_since_last_human(state)
         is_github_issue_task = _github_issue_completion_context(runtime)[0] is not None
-        if check_if_no_op(messages_since_last_human) and not is_github_issue_task:
+        is_linear_task = _linear_completion_context(runtime) is not None
+        if (
+            check_if_no_op(messages_since_last_human)
+            and not is_github_issue_task
+            and not is_linear_task
+        ):
             return None
 
         if (
@@ -175,7 +195,10 @@ def ensure_no_empty_msg(state: AgentState, runtime: Runtime) -> dict[str, Any] |
         ):
             return None
 
-        if check_if_model_messaged_user(messages_since_last_human):
+        if is_linear_task and check_if_linear_comment_posted(messages_since_last_human):
+            return None
+
+        if not is_linear_task and check_if_model_messaged_user(messages_since_last_human):
             return None
 
         tc_id = str(uuid4())
@@ -194,6 +217,20 @@ def ensure_no_empty_msg(state: AgentState, runtime: Runtime) -> dict[str, Any] |
 
     if has_contents and not has_tool_calls:
         messages_since_last_human = get_every_message_since_last_human(state)
+
+        if _linear_completion_context(runtime) is not None:
+            if check_if_linear_comment_posted(messages_since_last_human):
+                return None
+
+            tc_id = str(uuid4())
+            last_msg.tool_calls = [{"name": "confirming_completion", "args": {}, "id": tc_id}]
+            no_op_tool_msg = ToolMessage(
+                content="Linear reply is still missing." + _linear_completion_instruction(runtime),
+                name="confirming_completion",
+                tool_call_id=tc_id,
+            )
+
+            return {"messages": [last_msg, no_op_tool_msg]}
 
         if _github_issue_completion_context(runtime)[0] is not None:
             if check_if_github_issue_comment_posted(messages_since_last_human):

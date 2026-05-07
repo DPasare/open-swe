@@ -3,8 +3,9 @@ from unittest.mock import MagicMock
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from agent.middleware.ensure_no_empty_msg import (
-    check_if_github_issue_comment_posted,
     check_if_confirming_completion,
+    check_if_github_issue_comment_posted,
+    check_if_linear_comment_posted,
     check_if_model_messaged_user,
     check_if_no_op,
     ensure_no_empty_msg,
@@ -156,6 +157,29 @@ class TestCheckIfGithubIssueCommentPosted:
         assert check_if_github_issue_comment_posted(messages) is False
 
 
+class TestCheckIfLinearCommentPosted:
+    def test_returns_true_for_successful_linear_comment(self) -> None:
+        messages = [
+            ToolMessage(content='{"success": true}', tool_call_id="123", name="linear_comment"),
+        ]
+
+        assert check_if_linear_comment_posted(messages) is True
+
+    def test_returns_false_for_failed_linear_comment(self) -> None:
+        messages = [
+            ToolMessage(content='{"success": false, "error": "failed"}', tool_call_id="123", name="linear_comment"),
+        ]
+
+        assert check_if_linear_comment_posted(messages) is False
+
+    def test_returns_false_without_linear_comment(self) -> None:
+        messages = [
+            ToolMessage(content="done", tool_call_id="123", name="bash"),
+        ]
+
+        assert check_if_linear_comment_posted(messages) is False
+
+
 class TestCheckIfConfirmingCompletion:
     def test_returns_true_when_confirming_completion_called(self) -> None:
         messages = [
@@ -213,6 +237,11 @@ class TestEnsureNoEmptyMsgNotify:
         }
         return runtime
 
+    def _make_linear_runtime(self) -> MagicMock:
+        runtime = MagicMock()
+        runtime.context = {"linear_issue": {"id": "issue-id-123"}}
+        return runtime
+
     def test_returns_none_when_user_messaged(self) -> None:
         empty_ai = AIMessage(content="")
         state = {
@@ -237,7 +266,7 @@ class TestEnsureNoEmptyMsgNotify:
             ]
         }
 
-        result = ensure_no_empty_msg.after_model(state, self._make_runtime())
+        result = ensure_no_empty_msg.after_model(state, self._make_linear_runtime())
 
         assert result is None
 
@@ -267,14 +296,60 @@ class TestEnsureNoEmptyMsgNotify:
                 empty_ai,
             ]
         }
-        runtime = MagicMock()
-        runtime.context = {"linear_issue": {"id": "issue-id-123"}}
-
-        result = ensure_no_empty_msg.after_model(state, runtime)
+        result = ensure_no_empty_msg.after_model(state, self._make_linear_runtime())
 
         assert result is not None
         assert "linear_comment" in result["messages"][1].content
         assert "issue-id-123" in result["messages"][1].content
+
+    def test_linear_task_injects_completion_warning_until_comment_is_posted(self) -> None:
+        final_ai = AIMessage(content="Here is the answer.")
+        state = {
+            "messages": [
+                HumanMessage(content="analyze the repo"),
+                ToolMessage(content="result", tool_call_id="1", name="bash"),
+                final_ai,
+            ]
+        }
+
+        result = ensure_no_empty_msg.after_model(state, self._make_linear_runtime())
+
+        assert result is not None
+        assert result["messages"][0].tool_calls[0]["name"] == "confirming_completion"
+        assert "Linear reply is still missing" in result["messages"][1].content
+        assert "linear_comment" in result["messages"][1].content
+        assert "issue-id-123" in result["messages"][1].content
+
+    def test_linear_task_repeats_warning_after_confirming_completion(self) -> None:
+        final_ai = AIMessage(content="Here is the answer again.")
+        state = {
+            "messages": [
+                HumanMessage(content="analyze the repo"),
+                ToolMessage(content="result", tool_call_id="1", name="bash"),
+                ToolMessage(content="confirmed", tool_call_id="2", name="confirming_completion"),
+                final_ai,
+            ]
+        }
+
+        result = ensure_no_empty_msg.after_model(state, self._make_linear_runtime())
+
+        assert result is not None
+        assert result["messages"][0].tool_calls[0]["name"] == "confirming_completion"
+        assert "linear_comment" in result["messages"][1].content
+
+    def test_linear_task_allows_completion_after_linear_comment(self) -> None:
+        final_ai = AIMessage(content="Done.")
+        state = {
+            "messages": [
+                HumanMessage(content="analyze the repo"),
+                ToolMessage(content='{"success": true}', tool_call_id="1", name="linear_comment"),
+                final_ai,
+            ]
+        }
+
+        result = ensure_no_empty_msg.after_model(state, self._make_linear_runtime())
+
+        assert result is None
 
     def test_returns_none_when_only_user_messaged(self) -> None:
         empty_ai = AIMessage(content="")
