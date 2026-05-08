@@ -3,6 +3,11 @@ import os
 from deepagents.backends import LocalShellBackend
 
 
+class OpenSWELocalShellBackend(LocalShellBackend):
+    def get_work_dir(self) -> str:
+        return str(self.cwd)
+
+
 def create_local_sandbox(sandbox_id: str | None = None):
     """Create a local shell sandbox with no isolation.
 
@@ -20,7 +25,8 @@ def create_local_sandbox(sandbox_id: str | None = None):
     """
     root_dir = os.getenv("LOCAL_SANDBOX_ROOT_DIR", os.getcwd())
 
-    return LocalShellBackend(
+    return OpenSWELocalShellBackend(
         root_dir=root_dir,
         inherit_env=True,
+        virtual_mode=False,
     )

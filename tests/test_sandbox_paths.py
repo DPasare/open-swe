@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import shlex
-
 from deepagents.backends.protocol import ExecuteResponse
 
 from agent.utils.sandbox_paths import (
@@ -56,7 +54,7 @@ class _FakeSandboxBackend:
             )
 
         if command.startswith("test -d "):
-            path = shlex.split(command)[2]
+            path = command.removeprefix("test -d ").split(" && ", 1)[0].strip("\"'")
             exit_code = 0 if path in self.writable_dirs else 1
             return ExecuteResponse(output="", exit_code=exit_code, truncated=False)
 
@@ -107,6 +105,18 @@ def test_resolve_sandbox_work_dir_caches_the_result() -> None:
     assert first == "/workspace"
     assert second == "/workspace"
     assert backend.commands == ["test -d /workspace && test -w /workspace"]
+
+
+def test_resolve_repo_dir_supports_windows_local_work_dir() -> None:
+    backend = _FakeSandboxBackend(
+        provider=_FakeProvider(work_dir=r"D:\workspace"),
+        writable_dirs={r"D:\workspace"},
+    )
+
+    repo_dir = resolve_repo_dir(backend, "shopizer")
+
+    assert repo_dir == r"D:\workspace\shopizer"
+    assert backend.commands == [r'test -d "D:\workspace" && test -w "D:\workspace"']
 
 
 async def test_aresolve_repo_dir_offloads_sync_resolution() -> None:

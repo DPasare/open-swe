@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import os
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -159,6 +160,19 @@ class TestCreateSandboxWithProxy:
 
             mock_create.assert_called_once_with()
             mock_proxy.assert_not_called()
+
+    def test_local_github_cli_auth_updates_process_and_backend_env(self) -> None:
+        """Local shell sandboxes should receive the resolved GitHub token."""
+        backend = MagicMock()
+        backend._env = {}
+
+        with patch.dict("os.environ", {"SANDBOX_TYPE": "local"}, clear=False):
+            from agent.server import _configure_local_github_cli_auth
+
+            _configure_local_github_cli_auth(backend, "ghs_install")
+
+            assert backend._env["GH_TOKEN"] == "ghs_install"
+            assert "GH_TOKEN" in os.environ
 
     @pytest.mark.asyncio
     async def test_raises_when_no_installation_token_for_langsmith(self) -> None:

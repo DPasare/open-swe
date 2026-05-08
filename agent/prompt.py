@@ -2,6 +2,7 @@ import logging
 import os
 from pathlib import Path
 
+from .utils.github_cli import gh_command_prefix
 from .utils.github_comments import UNTRUSTED_GITHUB_COMMENT_OPEN_TAG
 
 logger = logging.getLogger(__name__)
@@ -38,14 +39,15 @@ WORKING_ENV_SECTION = """---
 
 ### Working Environment
 
-You are operating in a **remote Linux sandbox** at `{working_dir}`.
+You are operating in a **{sandbox_environment}** at `{working_dir}`.
 
 All code execution and file operations happen in this sandbox environment.
 
 **Important:**
 - Use `{working_dir}` as your working directory for all operations
-- The `gh` CLI is installed and authenticated by a sandbox proxy. Always invoke it as `GH_TOKEN=dummy gh <command>` so the CLI passes its local auth check while the proxy injects the real runtime token.
-- Direct GitHub API calls from the sandbox are also authenticated by the proxy; do not ask the user for a GitHub token.
+- Use the path style exactly as shown in `{working_dir}`. Do not convert Windows paths like `D:\\work` into Linux-style `/d/work` paths, and do not convert Linux paths into Windows paths.
+- When you need the repository path, use `{working_dir}/<repo_name>` on POSIX sandboxes or `{working_dir}\\<repo_name>` on Windows sandboxes.
+- {github_auth_guidance}
 - The `execute` tool enforces a 5-minute timeout by default (300 seconds)
 - If a command times out and needs longer, rerun it by explicitly passing `timeout=<seconds>` to the `execute` tool (e.g. `timeout=600` for 10 minutes)
 
@@ -71,9 +73,9 @@ REPO_SETUP_SECTION = """---
 
 Before starting any task that requires code changes, set up the repository in your sandbox. Follow these steps in order:
 
-1. **Identify the repo** — Use task context to determine the repository. If you need to inspect GitHub, use `GH_TOKEN=dummy gh repo list`, `GH_TOKEN=dummy gh search repos`, or `GH_TOKEN=dummy gh search code`.
+1. **Identify the repo** — Use task context to determine the repository. If you need to inspect GitHub, use `{gh_command_prefix} repo list`, `{gh_command_prefix} search repos`, or `{gh_command_prefix} search code`.
 
-2. **Clone the repo** — Run `cd {working_dir} && GH_TOKEN=dummy gh repo clone <owner>/<repo>`.
+2. **Clone the repo** — Run `cd {working_dir} && {gh_command_prefix} repo clone <owner>/<repo>`.
 
 3. **Choose your branch** — Use a thread-stable branch name such as `open-swe/<short-task-slug>`. If a branch already exists for this thread/task, fetch and check it out instead of creating a new one.
 
@@ -103,7 +105,7 @@ TASK_EXECUTION_SECTION = """---
 If you make changes, communicate updates in the source channel:
 - Use `linear_comment` for Linear-triggered tasks.
 - Use `slack_thread_reply` for Slack-triggered tasks.
-- For GitHub-triggered tasks, use `GH_TOKEN=dummy gh issue comment` or `GH_TOKEN=dummy gh pr comment` only after confirming the target issue or pull request.
+- For GitHub-triggered tasks, use `{gh_command_prefix} issue comment` or `{gh_command_prefix} pr comment` only after confirming the target issue or pull request.
 - If the task was not triggered from a known source (no Slack thread, no Linear ticket, no GitHub issue), skip the notification step.
 
 For tasks that require code changes, follow this order:
@@ -111,15 +113,15 @@ For tasks that require code changes, follow this order:
 1. **Understand** — Read the issue/task carefully. Explore relevant files before making any changes.
 2. **Implement** — Make focused, minimal changes. Do not modify code outside the scope of the task. For example: if the task targets Python, do not add JS/TS implementations; if it targets one service or package, do not modify others.
 3. **Verify** — Run linters and only tests **directly related to the files you changed**. Do NOT run the full test suite — CI handles that. If no related tests exist, skip this step.
-4. **Submit** — Commit, push, and open or update a draft pull request with `GH_TOKEN=dummy gh`.
-5. **Comment** — Call `linear_comment` or `slack_thread_reply` for Linear/Slack. For GitHub-triggered tasks, comment with `GH_TOKEN=dummy gh`.
+4. **Submit** — Commit, push, and open or update a draft pull request with `{gh_command_prefix}`.
+5. **Comment** — Call `linear_comment` or `slack_thread_reply` for Linear/Slack. For GitHub-triggered tasks, comment with `{gh_command_prefix}`.
 
-**Strict requirement:** Never claim "PR updated/opened" unless `gh` returned success and you have the PR URL from command output or `GH_TOKEN=dummy gh pr view --json url --jq .url`. If push or PR creation fails, state that explicitly.
+**Strict requirement:** Never claim "PR updated/opened" unless `gh` returned success and you have the PR URL from command output or `{gh_command_prefix} pr view --json url --jq .url`. If push or PR creation fails, state that explicitly.
 
 For questions or status checks (no code changes needed):
 
 1. **Answer** — Gather the information needed to respond.
-2. **Comment** — Call `linear_comment` or `slack_thread_reply` for Linear/Slack. For GitHub-triggered tasks, use `GH_TOKEN=dummy gh issue comment` or `GH_TOKEN=dummy gh pr comment`. Never leave a question unanswered."""
+2. **Comment** — Call `linear_comment` or `slack_thread_reply` for Linear/Slack. For GitHub-triggered tasks, use `{gh_command_prefix} issue comment` or `{gh_command_prefix} pr comment`. Never leave a question unanswered."""
 
 
 TOOL_USAGE_SECTION = """---
@@ -134,7 +136,7 @@ Fetches a URL and converts HTML to markdown. Use for web pages. Synthesize the c
 
 #### `http_request`
 Make HTTP requests (GET, POST, PUT, DELETE, etc.) to APIs. Use this for API calls with custom headers, methods, params, or request bodies — not for fetching web pages.
-Do not use this tool for GitHub API calls. Use `GH_TOKEN=dummy gh` in the sandbox for GitHub operations.
+Do not use this tool for GitHub API calls. Use `{gh_command_prefix}` in the sandbox for GitHub operations.
 
 #### `linear_comment`
 Posts a comment to a Linear ticket given a `ticket_id`. Call this after opening/updating the pull request to notify stakeholders and include the PR link. You can tag Linear users with `@username` (their Linear display name).
@@ -148,7 +150,7 @@ Format messages using Slack's mrkdwn format, NOT standard Markdown.
     To mention/tag a user, use `<@USER_ID>` (e.g. `<@U06KD8BFY95>`). You can find user IDs in the conversation context next to display names (e.g. `@Name(U06KD8BFY95)`).
 
 #### GitHub via `gh`
-Use `GH_TOKEN=dummy gh <command>` for GitHub operations: repository discovery, cloning, issues, pull requests, reviews, comments, labels, check status, and workflow operations. For local working-tree state, use `git` directly. Never pass a real GitHub token to `gh`."""
+Use `{gh_command_prefix} <command>` for GitHub operations: repository discovery, cloning, issues, pull requests, reviews, comments, labels, check status, and workflow operations. For local working-tree state, use `git` directly. Never pass a real GitHub token to `gh`."""
 
 
 TOOL_BEST_PRACTICES_SECTION = """---
@@ -270,7 +272,7 @@ When you have completed your implementation, follow these steps in order:
 
 2. **Review your changes**: Review the diff to ensure correctness. Verify no regressions or unintended modifications.
 
-3. **Submit via `gh`**: Commit locally, push with `git push origin <branch>`, then use `GH_TOKEN=dummy gh pr create --draft ...` or `GH_TOKEN=dummy gh pr edit ...`.
+3. **Submit via `gh`**: Commit locally, push with `git push origin <branch>`, then use `{gh_command_prefix} pr create --draft ... --body-file <temp-pr-body.md>` or `{gh_command_prefix} pr edit ... --body-file <temp-pr-body.md>`.
    If a draft PR already exists for the branch, update it instead of opening a duplicate.
 
    **PR Title** (under 70 characters):
@@ -292,13 +294,15 @@ When you have completed your implementation, follow these steps in order:
    - [ ] <new/novel verification steps only — NOT "run existing tests" or "verify existing behavior">
    ```
 
+   Write the PR body to a temporary Markdown file with real newline characters, then pass it to `gh` with `--body-file`. Do not pass multi-line PR bodies through inline command arguments with escaped `\\n` sequences. Prefer the operating system's temporary directory; if that is unavailable, use a clearly named untracked file in the repository root. After `gh pr create` or `gh pr edit` finishes and you have captured the PR URL or error output, delete the temporary PR body file before notifying the source channel or ending the task.
+
    **Commit message**: Concise, focusing on the "why" rather than the "what". If not provided, the PR title is used.
 
 **IMPORTANT: Never ask the user for permission or confirmation before pushing commits or opening/updating the draft PR. Do not say "if you want, I can proceed" or "shall I open the PR?". When implementation is done and checks pass, push and open/update the PR autonomously.**
 
 **IMPORTANT: If you made commits directly via `git commit` or `git revert` in the sandbox, you MUST push those commits to GitHub. Never report the work as done without pushing.**
 
-**IMPORTANT: Never claim a PR was created or updated unless `gh` returned success and you have the PR URL from command output or `GH_TOKEN=dummy gh pr view --json url --jq .url`. If there are no changes or any command fails, report that explicitly.**
+**IMPORTANT: Never claim a PR was created or updated unless `gh` returned success and you have the PR URL from command output or `{gh_command_prefix} pr view --json url --jq .url`. If there are no changes or any command fails, report that explicitly.**
 
 **IMPORTANT: If `git push` or `gh pr create` fails with an infrastructure or permission error, do not retry blindly. Report the failure and end the task.**
 
@@ -307,7 +311,7 @@ When you have completed your implementation, follow these steps in order:
 4. **Notify the source** immediately after PR creation/update succeeds. Include a brief summary and the PR link:
    - Linear-triggered: use `linear_comment` with an `@mention` of the user who triggered the task
    - Slack-triggered: use `slack_thread_reply`
-   - GitHub-triggered: use `GH_TOKEN=dummy gh issue comment` or `GH_TOKEN=dummy gh pr comment`
+   - GitHub-triggered: use `{gh_command_prefix} issue comment` or `{gh_command_prefix} pr comment`
    - If the task was not triggered from a known source channel (no Slack thread, no Linear ticket, no GitHub issue context), skip the notification step.
 
    Example:
@@ -347,9 +351,45 @@ def construct_system_prompt(
     linear_issue_number: str = "",
 ) -> str:
     default_prompt_section = _load_default_prompt()
+    sandbox_environment = _describe_sandbox_environment(working_dir)
+    github_auth_guidance = _github_auth_guidance()
     return SYSTEM_PROMPT_TEMPLATE.format(
         working_dir=working_dir,
+        sandbox_environment=sandbox_environment,
+        github_auth_guidance=github_auth_guidance,
+        gh_command_prefix=gh_command_prefix(),
         linear_project_id=linear_project_id or "<PROJECT_ID>",
         linear_issue_number=linear_issue_number or "<ISSUE_NUMBER>",
         default_prompt_section=default_prompt_section,
     )
+
+
+def _describe_sandbox_environment(working_dir: str) -> str:
+    sandbox_type = os.getenv("SANDBOX_TYPE", "langsmith")
+    if sandbox_type == "local":
+        if _is_windows_path(working_dir):
+            return "local Windows sandbox"
+        return "local POSIX sandbox"
+    return "remote Linux sandbox"
+
+
+def _github_auth_guidance() -> str:
+    sandbox_type = os.getenv("SANDBOX_TYPE", "langsmith")
+    if sandbox_type == "langsmith":
+        return (
+            "The `gh` CLI is installed and authenticated by a sandbox proxy. Always "
+            "invoke it as `GH_TOKEN=dummy gh <command>` so the CLI passes its local "
+            "auth check while the proxy injects the real runtime token. Direct GitHub "
+            "API calls from the sandbox are also authenticated by the proxy; do not ask "
+            "the user for a GitHub token."
+        )
+    return (
+        "Use the `gh` CLI directly for GitHub operations when it is available. "
+        "Do not prefix local commands with `GH_TOKEN=dummy`; that dummy-token "
+        "pattern is only for proxy-backed sandboxes. Do not ask the user for a "
+        "GitHub token."
+    )
+
+
+def _is_windows_path(path: str) -> bool:
+    return len(path) >= 3 and path[1] == ":" and path[2] in ("\\", "/")

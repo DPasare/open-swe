@@ -35,6 +35,7 @@ from .utils.github_comments import (
     sanitize_github_comment_body,
     verify_github_signature,
 )
+from .utils.github_cli import gh_command
 from .utils.github_token import get_github_token_from_thread
 from .utils.github_user_email_map import GITHUB_USER_EMAIL_MAP
 from .utils.linear import post_linear_trace_comment
@@ -1145,7 +1146,7 @@ def build_github_issue_prompt(
         f"## Description:\n{formatted_body}\n"
         f"{comments_text}\n\n"
         "Please analyze this issue and implement the necessary changes. "
-        "When you need to communicate on GitHub, use `GH_TOKEN=dummy gh issue comment` "
+        f"When you need to communicate on GitHub, use `{gh_command('issue comment')}` "
         "with the issue number."
     )
 

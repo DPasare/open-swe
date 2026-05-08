@@ -41,7 +41,9 @@ def test_generate_thread_id_from_github_issue_is_deterministic() -> None:
     assert len(first) == 36
 
 
-def test_build_github_issue_prompt_includes_issue_context() -> None:
+def test_build_github_issue_prompt_includes_issue_context(monkeypatch) -> None:
+    monkeypatch.setenv("SANDBOX_TYPE", "langsmith")
+
     prompt = webapp.build_github_issue_prompt(
         {"owner": "langchain-ai", "name": "open-swe"},
         42,
@@ -56,6 +58,23 @@ def test_build_github_issue_prompt_includes_issue_context() -> None:
     assert "The test is failing intermittently." in prompt
     assert "Please take a look" in prompt
     assert "GH_TOKEN=dummy gh issue comment" in prompt
+
+
+def test_build_github_issue_prompt_uses_plain_gh_for_local_sandbox(monkeypatch) -> None:
+    monkeypatch.setenv("SANDBOX_TYPE", "local")
+
+    prompt = webapp.build_github_issue_prompt(
+        {"owner": "langchain-ai", "name": "open-swe"},
+        42,
+        "12345",
+        "Fix the flaky test",
+        "The test is failing intermittently.",
+        [],
+        github_login="octocat",
+    )
+
+    assert "`gh issue comment`" in prompt
+    assert "GH_TOKEN=dummy gh issue comment" not in prompt
 
 
 def test_build_github_issue_followup_prompt_only_includes_comment() -> None:

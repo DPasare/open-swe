@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from .github_cli import gh_command, gh_command_prefix
 from .github_user_email_map import GITHUB_USER_EMAIL_MAP
 
 logger = logging.getLogger(__name__)
@@ -412,10 +413,10 @@ def build_pr_prompt(
         f"## Comments:\n{comments_text}\n\n"
         "If code changes are needed:\n"
         "1. Make the changes in the sandbox\n"
-        "2. Push them and open/update a draft PR with `GH_TOKEN=dummy gh` — this is REQUIRED, do NOT skip it\n"
-        "3. Use `GH_TOKEN=dummy gh pr comment` to post a summary on GitHub\n\n"
+        f"2. Push them and open/update a draft PR with `{gh_command_prefix()}` — this is REQUIRED, do NOT skip it\n"
+        f"3. Use `{gh_command('pr comment')}` to post a summary on GitHub\n\n"
         "If no code changes are needed:\n"
-        "1. Use `GH_TOKEN=dummy gh pr comment` to explain your answer — this is REQUIRED, never end silently\n\n"
+        f"1. Use `{gh_command('pr comment')}` to explain your answer — this is REQUIRED, never end silently\n\n"
         "**You MUST always comment on GitHub before finishing — whether or not changes were made.**"
     )
 

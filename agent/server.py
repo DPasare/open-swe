@@ -102,6 +102,20 @@ async def _refresh_github_proxy(
     await asyncio.to_thread(_configure_github_proxy, sandbox_backend.id, installation_token)
 
 
+def _configure_local_github_cli_auth(
+    sandbox_backend: SandboxBackendProtocol | None,
+    github_token: str,
+) -> None:
+    """Expose GitHub auth to local shell sandboxes without logging the token."""
+    if os.getenv("SANDBOX_TYPE", "langsmith").strip().lower() != "local" or not github_token:
+        return
+
+    os.environ["GH_TOKEN"] = github_token
+    backend_env = getattr(sandbox_backend, "_env", None)
+    if isinstance(backend_env, dict):
+        backend_env["GH_TOKEN"] = github_token
+
+
 async def _recreate_sandbox(thread_id: str) -> SandboxBackendProtocol:
     """Recreate a sandbox after a connection failure.
 
@@ -197,6 +211,7 @@ async def get_agent(config: RunnableConfig) -> Pregel:
 
     github_token, new_encrypted = await resolve_github_token(config, thread_id)
     config["metadata"]["github_token_encrypted"] = new_encrypted
+    _configure_local_github_cli_auth(None, github_token)
 
     sandbox_backend = SANDBOX_BACKENDS.get(thread_id)
     sandbox_id = await get_sandbox_id_from_metadata(thread_id)
@@ -250,6 +265,7 @@ async def get_agent(config: RunnableConfig) -> Pregel:
         sandbox_backend = await check_or_recreate_sandbox(sandbox_backend, thread_id)
 
     SANDBOX_BACKENDS[thread_id] = sandbox_backend
+    _configure_local_github_cli_auth(sandbox_backend, github_token)
 
     if sandbox_id != sandbox_backend.id:
         await client.threads.update(

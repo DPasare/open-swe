@@ -107,8 +107,8 @@ def http_request(
 ) -> dict[str, Any]:
     """Make HTTP requests to APIs and web services.
 
-    Do not use this tool for GitHub API calls. Use `GH_TOKEN=dummy gh` in the
-    sandbox so GitHub authentication is handled by the sandbox proxy.
+    Do not use this tool for GitHub API calls. Use the GitHub CLI as instructed
+    by the active system prompt so sandbox-specific authentication is preserved.
 
     Args:
         url: Target URL

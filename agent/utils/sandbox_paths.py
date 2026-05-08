@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import ntpath
+import os
 import posixpath
 import shlex
 from collections.abc import Iterable
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from deepagents.backends.protocol import SandboxBackendProtocol
@@ -23,6 +26,8 @@ def resolve_repo_dir(sandbox_backend: SandboxBackendProtocol, repo_name: str) ->
         raise ValueError("repo_name must be a non-empty string")
 
     work_dir = resolve_sandbox_work_dir(sandbox_backend)
+    if _is_windows_absolute_path(work_dir):
+        return ntpath.join(work_dir, repo_name)
     return posixpath.join(work_dir, repo_name)
 
 
@@ -131,19 +136,39 @@ def _normalize_path(raw_path: str | None) -> str | None:
         return None
 
     path = raw_path.strip()
-    if not path or not path.startswith("/"):
+    if not path:
+        return None
+
+    if _is_windows_absolute_path(path):
+        return str(PureWindowsPath(path))
+
+    if not path.startswith("/"):
         return None
 
     return posixpath.normpath(path)
+
+
+def _is_windows_absolute_path(path: str) -> bool:
+    return PureWindowsPath(path).drive != "" and PureWindowsPath(path).is_absolute()
 
 
 def _is_writable_directory(
     sandbox_backend: SandboxBackendProtocol,
     directory: str,
 ) -> bool:
-    safe_directory = shlex.quote(directory)
+    if _is_windows_absolute_path(directory) and hasattr(sandbox_backend, "cwd"):
+        path = Path(directory)
+        return path.is_dir() and os.access(path, os.W_OK)
+
+    safe_directory = _quote_shell_path(directory)
     result = sandbox_backend.execute(f"test -d {safe_directory} && test -w {safe_directory}")
     return result.exit_code == 0
+
+
+def _quote_shell_path(path: str) -> str:
+    if _is_windows_absolute_path(path):
+        return f'"{path}"'
+    return shlex.quote(path)
 
 
 def _cache_work_dir(sandbox_backend: SandboxBackendProtocol, work_dir: str) -> None:
