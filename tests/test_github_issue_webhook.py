@@ -11,6 +11,16 @@ from agent import webapp
 from agent.utils import github_comments
 
 _TEST_WEBHOOK_SECRET = "test-secret-for-webhook"
+_TEST_REPO_OWNER = "example-owner"
+_TEST_REPO_NAME = "example-repo"
+_TEST_REPO_CONFIG = {"owner": _TEST_REPO_OWNER, "name": _TEST_REPO_NAME}
+_TEST_REPO_FULL_NAME = f"{_TEST_REPO_OWNER}/{_TEST_REPO_NAME}"
+_LOCAL_REPO_OWNER = "local-owner"
+_LOCAL_REPO_NAME = "sample-service"
+_LOCAL_REPO_CONFIG = {"owner": _LOCAL_REPO_OWNER, "name": _LOCAL_REPO_NAME}
+_LOCAL_REPO_FULL_NAME = f"{_LOCAL_REPO_OWNER}/{_LOCAL_REPO_NAME}"
+_TEST_GITHUB_LOGIN = "octocat"
+_LOCAL_GITHUB_LOGIN = "local-user"
 
 
 def _sign_body(body: bytes, secret: str = _TEST_WEBHOOK_SECRET) -> str:
@@ -45,7 +55,7 @@ def test_build_github_issue_prompt_includes_issue_context(monkeypatch) -> None:
     monkeypatch.setenv("SANDBOX_TYPE", "langsmith")
 
     prompt = webapp.build_github_issue_prompt(
-        {"owner": "langchain-ai", "name": "open-swe"},
+        _TEST_REPO_CONFIG,
         42,
         "12345",
         "Fix the flaky test",
@@ -57,32 +67,93 @@ def test_build_github_issue_prompt_includes_issue_context(monkeypatch) -> None:
     assert "Fix the flaky test" in prompt
     assert "The test is failing intermittently." in prompt
     assert "Please take a look" in prompt
-    assert "GH_TOKEN=dummy gh issue comment" in prompt
+    assert f"GH_TOKEN=dummy gh issue comment 42 --repo {_TEST_REPO_FULL_NAME}" in prompt
+    assert "--body-file github-issue-42-response.md" in prompt
+    assert f"The target repository is `{_TEST_REPO_FULL_NAME}`" in prompt
+    assert "analyze that directory only" in prompt
 
 
-def test_build_github_issue_prompt_uses_plain_gh_for_local_sandbox(monkeypatch) -> None:
+def test_build_github_issue_prompt_uses_local_gh_comment_instruction(monkeypatch) -> None:
     monkeypatch.setenv("SANDBOX_TYPE", "local")
 
     prompt = webapp.build_github_issue_prompt(
-        {"owner": "langchain-ai", "name": "open-swe"},
+        _LOCAL_REPO_CONFIG,
         42,
         "12345",
-        "Fix the flaky test",
-        "The test is failing intermittently.",
+        "Analyze technologies",
+        "Do not modify code.",
         [],
-        github_login="octocat",
+        github_login=_LOCAL_GITHUB_LOGIN,
     )
 
-    assert "`gh issue comment`" in prompt
-    assert "GH_TOKEN=dummy gh issue comment" not in prompt
+    assert f"gh issue comment 42 --repo {_LOCAL_REPO_FULL_NAME} --body-file github-issue-42-response.md" in prompt
+    assert 'inline `--body "..."`' in prompt
+    assert "Do not use shell here-documents" in prompt
+    assert "Only finish after the comment command succeeds" in prompt
+    assert "GH_TOKEN=dummy" not in prompt
+    assert "configured in the environment" in prompt
+    assert f"The target repository is `{_LOCAL_REPO_FULL_NAME}`" in prompt
+    assert f"If a `{_LOCAL_REPO_NAME}` directory exists" in prompt
+    assert "Do not analyze the Open SWE application repository" in prompt
 
 
-def test_build_github_issue_followup_prompt_only_includes_comment() -> None:
-    prompt = webapp.build_github_issue_followup_prompt("bracesproul", "Please handle this")
+def test_target_repository_instruction_is_repo_scoped() -> None:
+    instruction = webapp._target_repository_instruction(  # noqa: SLF001
+        _LOCAL_REPO_CONFIG
+    )
 
-    assert prompt == "**bracesproul:**\nPlease handle this"
+    assert f"The target repository is `{_LOCAL_REPO_FULL_NAME}`" in instruction
+    assert f"If a `{_LOCAL_REPO_NAME}` directory exists" in instruction
+    assert "analyze that directory only" in instruction
+    assert "Do not infer the target from the current working directory" in instruction
+    assert "Do not analyze the Open SWE application repository" in instruction
+
+
+def test_build_github_issue_followup_prompt_includes_remote_comment_instruction(monkeypatch) -> None:
+    monkeypatch.setenv("SANDBOX_TYPE", "langsmith")
+
+    prompt = webapp.build_github_issue_followup_prompt("bracesproul", "Please handle this", 42)
+
+    assert "**bracesproul:**\nPlease handle this" in prompt
+    assert "GH_TOKEN=dummy gh issue comment 42 --body-file github-issue-42-response.md" in prompt
     assert "## Repository" not in prompt
     assert "## Title" not in prompt
+
+
+def test_build_github_issue_followup_prompt_uses_local_gh_instruction(monkeypatch) -> None:
+    monkeypatch.setenv("SANDBOX_TYPE", "local")
+
+    prompt = webapp.build_github_issue_followup_prompt(
+        _LOCAL_GITHUB_LOGIN,
+        "@openswe please handle this",
+        42,
+    )
+
+    assert f"**{_LOCAL_GITHUB_LOGIN}:**" in prompt
+    assert "@openswe please handle this" in prompt
+    assert "gh issue comment 42 --body-file github-issue-42-response.md" in prompt
+    assert 'inline `--body "..."`' in prompt
+    assert "GH_TOKEN=dummy" not in prompt
+    assert "configured in the environment" in prompt
+
+
+def test_build_github_issue_update_prompt_includes_comment_instruction(monkeypatch) -> None:
+    monkeypatch.setenv("SANDBOX_TYPE", "langsmith")
+
+    prompt = webapp.build_github_issue_update_prompt(
+        "octocat",
+        "Updated title",
+        "Updated body",
+        42,
+        _TEST_REPO_CONFIG,
+    )
+
+    assert "**octocat:** updated the GitHub issue title/body." in prompt
+    assert "Title: Updated title" in prompt
+    assert "Description:" in prompt
+    assert "Updated body" in prompt
+    assert f"GH_TOKEN=dummy gh issue comment 42 --repo {_TEST_REPO_FULL_NAME}" in prompt
+    assert "--body-file github-issue-42-response.md" in prompt
 
 
 def test_github_webhook_accepts_issue_events(monkeypatch) -> None:
@@ -107,7 +178,7 @@ def test_github_webhook_accepts_issue_events(monkeypatch) -> None:
                 "title": "@openswe fix the flaky test",
                 "body": "The test is failing intermittently.",
             },
-            "repository": {"owner": {"login": "langchain-ai"}, "name": "open-swe"},
+            "repository": {"owner": {"login": _TEST_REPO_OWNER}, "name": _TEST_REPO_NAME},
             "sender": {"login": "octocat"},
         },
     )
@@ -117,7 +188,7 @@ def test_github_webhook_accepts_issue_events(monkeypatch) -> None:
     assert called["event_type"] == "issues"
 
 
-def test_github_webhook_accepts_shopizer_agent_issue_tag(monkeypatch) -> None:
+def test_github_webhook_accepts_alternate_agent_issue_tag(monkeypatch) -> None:
     called: dict[str, object] = {}
 
     async def fake_process_github_issue(payload: dict[str, object], event_type: str) -> None:
@@ -136,10 +207,10 @@ def test_github_webhook_accepts_shopizer_agent_issue_tag(monkeypatch) -> None:
             "issue": {
                 "id": 12345,
                 "number": 42,
-                "title": "@shopizer-agent inspect the checkout flow",
+                "title": "@openswe-dev inspect the checkout flow",
                 "body": "Do not modify code.",
             },
-            "repository": {"owner": {"login": "langchain-ai"}, "name": "open-swe"},
+            "repository": {"owner": {"login": _TEST_REPO_OWNER}, "name": _TEST_REPO_NAME},
             "sender": {"login": "octocat"},
         },
     )
@@ -172,7 +243,7 @@ def test_github_webhook_ignores_issue_events_without_body_or_title_change(monkey
                 "title": "@openswe fix the flaky test",
                 "body": "The test is failing intermittently.",
             },
-            "repository": {"owner": {"login": "langchain-ai"}, "name": "open-swe"},
+            "repository": {"owner": {"login": _TEST_REPO_OWNER}, "name": _TEST_REPO_NAME},
             "sender": {"login": "octocat"},
         },
     )
@@ -199,7 +270,7 @@ def test_github_webhook_accepts_issue_comment_events(monkeypatch) -> None:
         {
             "issue": {"id": 12345, "number": 42, "title": "Fix the flaky test"},
             "comment": {"body": "@openswe please handle this"},
-            "repository": {"owner": {"login": "langchain-ai"}, "name": "open-swe"},
+            "repository": {"owner": {"login": _TEST_REPO_OWNER}, "name": _TEST_REPO_NAME},
             "sender": {"login": "octocat"},
         },
     )
@@ -209,7 +280,7 @@ def test_github_webhook_accepts_issue_comment_events(monkeypatch) -> None:
     assert called["event_type"] == "issue_comment"
 
 
-def test_github_webhook_accepts_shopizer_agent_issue_comment_tag(monkeypatch) -> None:
+def test_github_webhook_accepts_alternate_agent_issue_comment_tag(monkeypatch) -> None:
     called: dict[str, object] = {}
 
     async def fake_process_github_issue(payload: dict[str, object], event_type: str) -> None:
@@ -225,8 +296,8 @@ def test_github_webhook_accepts_shopizer_agent_issue_comment_tag(monkeypatch) ->
         "issue_comment",
         {
             "issue": {"id": 12345, "number": 42, "title": "Inspect checkout"},
-            "comment": {"body": "@shopizer-agent please inspect this"},
-            "repository": {"owner": {"login": "langchain-ai"}, "name": "open-swe"},
+            "comment": {"body": "@openswe-dev please inspect this"},
+            "repository": {"owner": {"login": _TEST_REPO_OWNER}, "name": _TEST_REPO_NAME},
             "sender": {"login": "octocat"},
         },
     )
@@ -297,10 +368,10 @@ def test_process_github_issue_uses_resolved_user_token_for_reaction(monkeypatch)
                     "number": 42,
                     "title": "Fix the flaky test",
                     "body": "The test is failing intermittently.",
-                    "html_url": "https://github.com/langchain-ai/open-swe/issues/42",
+                    "html_url": f"https://github.com/{_TEST_REPO_FULL_NAME}/issues/42",
                 },
                 "comment": {"id": 999, "body": "@openswe please handle this"},
-                "repository": {"owner": {"login": "langchain-ai"}, "name": "open-swe"},
+                "repository": {"owner": {"login": _TEST_REPO_OWNER}, "name": _TEST_REPO_NAME},
                 "sender": {"login": "octocat"},
             },
             "issue_comment",
@@ -375,19 +446,21 @@ def test_process_github_issue_existing_thread_uses_followup_prompt(monkeypatch) 
                     "number": 42,
                     "title": "Fix the flaky test",
                     "body": "The test is failing intermittently.",
-                    "html_url": "https://github.com/langchain-ai/open-swe/issues/42",
+                    "html_url": f"https://github.com/{_TEST_REPO_FULL_NAME}/issues/42",
                 },
                 "comment": {
                     "id": 999,
                     "body": "@openswe please handle this",
                     "user": {"login": "octocat"},
                 },
-                "repository": {"owner": {"login": "langchain-ai"}, "name": "open-swe"},
+                "repository": {"owner": {"login": _TEST_REPO_OWNER}, "name": _TEST_REPO_NAME},
                 "sender": {"login": "octocat"},
             },
             "issue_comment",
         )
     )
 
-    assert captured["prompt"] == "**octocat:**\n@openswe please handle this"
+    assert "**octocat:**\n@openswe please handle this" in captured["prompt"]
+    assert f"GH_TOKEN=dummy gh issue comment 42 --repo {_TEST_REPO_FULL_NAME}" in captured["prompt"]
+    assert "--body-file github-issue-42-response.md" in captured["prompt"]
     assert "## Repository" not in captured["prompt"]

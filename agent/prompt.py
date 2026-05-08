@@ -105,7 +105,7 @@ TASK_EXECUTION_SECTION = """---
 If you make changes, communicate updates in the source channel:
 - Use `linear_comment` for Linear-triggered tasks.
 - Use `slack_thread_reply` for Slack-triggered tasks.
-- For GitHub-triggered tasks, use `{gh_command_prefix} issue comment` or `{gh_command_prefix} pr comment` only after confirming the target issue or pull request.
+- For GitHub-triggered tasks, write the complete Markdown response to a temporary file and use `{gh_command_prefix} issue comment ... --body-file <file>` or `{gh_command_prefix} pr comment ... --body-file <file>` only after confirming the target issue or pull request. Do not use inline `--body "..."` for multiline comments.
 - If the task was not triggered from a known source (no Slack thread, no Linear ticket, no GitHub issue), skip the notification step.
 
 For tasks that require code changes, follow this order:
@@ -114,14 +114,14 @@ For tasks that require code changes, follow this order:
 2. **Implement** — Make focused, minimal changes. Do not modify code outside the scope of the task. For example: if the task targets Python, do not add JS/TS implementations; if it targets one service or package, do not modify others.
 3. **Verify** — Run linters and only tests **directly related to the files you changed**. Do NOT run the full test suite — CI handles that. If no related tests exist, skip this step.
 4. **Submit** — Commit, push, and open or update a draft pull request with `{gh_command_prefix}`.
-5. **Comment** — Call `linear_comment` or `slack_thread_reply` for Linear/Slack. For GitHub-triggered tasks, comment with `{gh_command_prefix}`.
+5. **Comment** — Call `linear_comment` or `slack_thread_reply` for Linear/Slack. For GitHub-triggered tasks, comment with `{gh_command_prefix} ... --body-file <file>`.
 
 **Strict requirement:** Never claim "PR updated/opened" unless `gh` returned success and you have the PR URL from command output or `{gh_command_prefix} pr view --json url --jq .url`. If push or PR creation fails, state that explicitly.
 
 For questions or status checks (no code changes needed):
 
 1. **Answer** — Gather the information needed to respond.
-2. **Comment** — Call `linear_comment` or `slack_thread_reply` for Linear/Slack. For GitHub-triggered tasks, use `{gh_command_prefix} issue comment` or `{gh_command_prefix} pr comment`. Never leave a question unanswered."""
+2. **Comment** — Call `linear_comment` or `slack_thread_reply` for Linear/Slack. For GitHub-triggered tasks, write the answer to a temporary file and use `{gh_command_prefix} issue comment ... --body-file <file>` or `{gh_command_prefix} pr comment ... --body-file <file>`. Never leave a question unanswered."""
 
 
 TOOL_USAGE_SECTION = """---
@@ -311,7 +311,7 @@ When you have completed your implementation, follow these steps in order:
 4. **Notify the source** immediately after PR creation/update succeeds. Include a brief summary and the PR link:
    - Linear-triggered: use `linear_comment` with an `@mention` of the user who triggered the task
    - Slack-triggered: use `slack_thread_reply`
-   - GitHub-triggered: use `{gh_command_prefix} issue comment` or `{gh_command_prefix} pr comment`
+   - GitHub-triggered: write the complete Markdown response to a temporary file and use `{gh_command_prefix} issue comment ... --body-file <file>` or `{gh_command_prefix} pr comment ... --body-file <file>`
    - If the task was not triggered from a known source channel (no Slack thread, no Linear ticket, no GitHub issue context), skip the notification step.
 
    Example:

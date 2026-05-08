@@ -414,9 +414,13 @@ def build_pr_prompt(
         "If code changes are needed:\n"
         "1. Make the changes in the sandbox\n"
         f"2. Push them and open/update a draft PR with `{gh_command_prefix()}` — this is REQUIRED, do NOT skip it\n"
-        f"3. Use `{gh_command('pr comment')}` to post a summary on GitHub\n\n"
+        "3. Write the complete Markdown summary to a temporary file and use "
+        f"`{gh_command('pr comment')} ... --body-file <file>` to post it on GitHub. "
+        "Do not use inline `--body \"...\"` for multiline comments.\n\n"
         "If no code changes are needed:\n"
-        f"1. Use `{gh_command('pr comment')}` to explain your answer — this is REQUIRED, never end silently\n\n"
+        "1. Write the complete Markdown answer to a temporary file and use "
+        f"`{gh_command('pr comment')} ... --body-file <file>` to post it on GitHub "
+        "- this is REQUIRED, never end silently\n\n"
         "**You MUST always comment on GitHub before finishing — whether or not changes were made.**"
     )
 

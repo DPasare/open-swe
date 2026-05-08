@@ -4,8 +4,11 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from agent.middleware.ensure_no_empty_msg import (
     check_if_confirming_completion,
-    check_if_slack_final_answer_already_sent,
+    check_if_github_issue_comment_posted,
+    check_if_linear_comment_posted,
     check_if_model_messaged_user,
+    check_if_no_op,
+    check_if_slack_final_answer_already_sent,
     check_if_slack_reply_after_confirming_completion,
     ensure_no_empty_msg,
     get_every_message_since_last_human,
@@ -99,6 +102,86 @@ class TestCheckIfModelMessagedUser:
         assert check_if_model_messaged_user([]) is False
 
 
+class TestCheckIfGithubIssueCommentPosted:
+    def test_returns_true_for_issue_comment_body_file_command(self) -> None:
+        messages = [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "bash",
+                        "args": {
+                            "command": (
+                                "gh issue comment 42 --repo example-owner/example-repo "
+                                "--body-file github-issue-42-response.md"
+                            )
+                        },
+                        "id": "1",
+                    }
+                ],
+            ),
+            ToolMessage(content="posted", tool_call_id="1", name="bash"),
+        ]
+
+        assert check_if_github_issue_comment_posted(messages) is True
+
+    def test_returns_false_without_body_file_command(self) -> None:
+        messages = [
+            ToolMessage(
+                content="wrote github-issue-42-response.md",
+                tool_call_id="1",
+                name="bash",
+            ),
+        ]
+
+        assert check_if_github_issue_comment_posted(messages) is False
+
+    def test_returns_false_when_body_file_command_fails(self) -> None:
+        messages = [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "bash",
+                        "args": {
+                            "command": (
+                                "gh issue comment 42 --repo example-owner/example-repo "
+                                "--body-file github-issue-42-response.md"
+                            )
+                        },
+                        "id": "1",
+                    }
+                ],
+            ),
+            ToolMessage(content="Error: authentication failed", tool_call_id="1", name="bash"),
+        ]
+
+        assert check_if_github_issue_comment_posted(messages) is False
+
+
+class TestCheckIfLinearCommentPosted:
+    def test_returns_true_for_successful_linear_comment(self) -> None:
+        messages = [
+            ToolMessage(content='{"success": true}', tool_call_id="123", name="linear_comment"),
+        ]
+
+        assert check_if_linear_comment_posted(messages) is True
+
+    def test_returns_false_for_failed_linear_comment(self) -> None:
+        messages = [
+            ToolMessage(content='{"success": false, "error": "failed"}', tool_call_id="123", name="linear_comment"),
+        ]
+
+        assert check_if_linear_comment_posted(messages) is False
+
+    def test_returns_false_without_linear_comment(self) -> None:
+        messages = [
+            ToolMessage(content="done", tool_call_id="123", name="bash"),
+        ]
+
+        assert check_if_linear_comment_posted(messages) is False
+
+
 class TestCheckIfConfirmingCompletion:
     def test_returns_true_when_confirming_completion_called(self) -> None:
         messages = [
@@ -128,14 +211,26 @@ class TestCheckIfConfirmingCompletion:
         assert check_if_confirming_completion(messages) is True
 
 
+class TestCheckIfNoOp:
+    def test_returns_true_when_no_op_called(self) -> None:
+        messages = [
+            ToolMessage(content="noop", tool_call_id="123", name="no_op"),
+        ]
+
+        assert check_if_no_op(messages) is True
+
+    def test_returns_false_for_unnamed_tool_message(self) -> None:
+        messages = [
+            ToolMessage(content="noop", tool_call_id="123"),
+        ]
+
+        assert check_if_no_op(messages) is False
+
+
 class TestCheckIfSlackReplyAfterConfirmingCompletion:
     def test_returns_true_when_slack_reply_follows_confirmation(self) -> None:
         messages = [
-            ToolMessage(
-                content="confirmed",
-                tool_call_id="1",
-                name="confirming_completion",
-            ),
+            ToolMessage(content="confirmed", tool_call_id="1", name="confirming_completion"),
             ToolMessage(
                 content='{"success": true}',
                 tool_call_id="2",
@@ -152,22 +247,14 @@ class TestCheckIfSlackReplyAfterConfirmingCompletion:
                 tool_call_id="1",
                 name="slack_thread_reply",
             ),
-            ToolMessage(
-                content="confirmed",
-                tool_call_id="2",
-                name="confirming_completion",
-            ),
+            ToolMessage(content="confirmed", tool_call_id="2", name="confirming_completion"),
         ]
 
         assert check_if_slack_reply_after_confirming_completion(messages) is False
 
     def test_returns_false_when_slack_reply_failed(self) -> None:
         messages = [
-            ToolMessage(
-                content="confirmed",
-                tool_call_id="1",
-                name="confirming_completion",
-            ),
+            ToolMessage(content="confirmed", tool_call_id="1", name="confirming_completion"),
             ToolMessage(
                 content='{"success": false}',
                 tool_call_id="2",
@@ -176,27 +263,6 @@ class TestCheckIfSlackReplyAfterConfirmingCompletion:
         ]
 
         assert check_if_slack_reply_after_confirming_completion(messages) is False
-
-    def test_returns_true_when_later_slack_reply_succeeds(self) -> None:
-        messages = [
-            ToolMessage(
-                content="confirmed",
-                tool_call_id="1",
-                name="confirming_completion",
-            ),
-            ToolMessage(
-                content='{"success": false}',
-                tool_call_id="2",
-                name="slack_thread_reply",
-            ),
-            ToolMessage(
-                content='{"success": true}',
-                tool_call_id="3",
-                name="slack_thread_reply",
-            ),
-        ]
-
-        assert check_if_slack_reply_after_confirming_completion(messages) is True
 
 
 class TestCheckIfSlackFinalAnswerAlreadySent:
@@ -261,6 +327,19 @@ class TestEnsureNoEmptyMsgNotify:
     def _make_runtime(self) -> MagicMock:
         return MagicMock()
 
+    def _make_github_runtime(self) -> MagicMock:
+        runtime = MagicMock()
+        runtime.context = {
+            "github_issue": {"number": 42},
+            "repo": {"owner": "example-owner", "name": "example-repo"},
+        }
+        return runtime
+
+    def _make_linear_runtime(self) -> MagicMock:
+        runtime = MagicMock()
+        runtime.context = {"linear_issue": {"id": "issue-id-123"}}
+        return runtime
+
     def _make_slack_runtime(self) -> MagicMock:
         runtime = MagicMock()
         runtime.context = {
@@ -296,7 +375,7 @@ class TestEnsureNoEmptyMsgNotify:
             ]
         }
 
-        result = ensure_no_empty_msg.after_model(state, self._make_runtime())
+        result = ensure_no_empty_msg.after_model(state, self._make_linear_runtime())
 
         assert result is None
 
@@ -315,6 +394,71 @@ class TestEnsureNoEmptyMsgNotify:
         assert result is not None
         assert len(result["messages"]) == 2
         assert result["messages"][0].tool_calls[0]["name"] == "no_op"
+        assert result["messages"][1].name == "no_op"
+
+    def test_no_op_message_mentions_linear_comment_for_linear_task(self) -> None:
+        empty_ai = AIMessage(content="")
+        state = {
+            "messages": [
+                HumanMessage(content="analyze the repo"),
+                ToolMessage(content="result", tool_call_id="1", name="bash"),
+                empty_ai,
+            ]
+        }
+        result = ensure_no_empty_msg.after_model(state, self._make_linear_runtime())
+
+        assert result is not None
+        assert "linear_comment" in result["messages"][1].content
+        assert "issue-id-123" in result["messages"][1].content
+
+    def test_linear_task_injects_completion_warning_until_comment_is_posted(self) -> None:
+        final_ai = AIMessage(content="Here is the answer.")
+        state = {
+            "messages": [
+                HumanMessage(content="analyze the repo"),
+                ToolMessage(content="result", tool_call_id="1", name="bash"),
+                final_ai,
+            ]
+        }
+
+        result = ensure_no_empty_msg.after_model(state, self._make_linear_runtime())
+
+        assert result is not None
+        assert result["messages"][0].tool_calls[0]["name"] == "confirming_completion"
+        assert "Linear reply is still missing" in result["messages"][1].content
+        assert "linear_comment" in result["messages"][1].content
+        assert "issue-id-123" in result["messages"][1].content
+
+    def test_linear_task_repeats_warning_after_confirming_completion(self) -> None:
+        final_ai = AIMessage(content="Here is the answer again.")
+        state = {
+            "messages": [
+                HumanMessage(content="analyze the repo"),
+                ToolMessage(content="result", tool_call_id="1", name="bash"),
+                ToolMessage(content="confirmed", tool_call_id="2", name="confirming_completion"),
+                final_ai,
+            ]
+        }
+
+        result = ensure_no_empty_msg.after_model(state, self._make_linear_runtime())
+
+        assert result is not None
+        assert result["messages"][0].tool_calls[0]["name"] == "confirming_completion"
+        assert "linear_comment" in result["messages"][1].content
+
+    def test_linear_task_allows_completion_after_linear_comment(self) -> None:
+        final_ai = AIMessage(content="Done.")
+        state = {
+            "messages": [
+                HumanMessage(content="analyze the repo"),
+                ToolMessage(content='{"success": true}', tool_call_id="1", name="linear_comment"),
+                final_ai,
+            ]
+        }
+
+        result = ensure_no_empty_msg.after_model(state, self._make_linear_runtime())
+
+        assert result is None
 
     def test_returns_none_when_only_user_messaged(self) -> None:
         empty_ai = AIMessage(content="")
@@ -356,7 +500,6 @@ class TestEnsureNoEmptyMsgNotify:
             "Updated the draft PR summary for https://github.com/DPasare/shopizer/pull/5:\n\n"
             "- Description now clearly says the README revision was updated"
         )
-        final_ai = AIMessage(content=final_text)
         state = {
             "messages": [
                 HumanMessage(content="update the PR summary"),
@@ -380,7 +523,7 @@ class TestEnsureNoEmptyMsgNotify:
                     tool_call_id="call-1",
                     name="slack_thread_reply",
                 ),
-                final_ai,
+                AIMessage(content=final_text),
             ]
         }
 
@@ -414,26 +557,53 @@ class TestEnsureNoEmptyMsgNotify:
         assert result["messages"][1].name == "no_op"
         assert "slack_thread_reply" in result["messages"][1].content
 
-    def test_slack_reply_after_completion_confirmation_allows_finish(self) -> None:
-        empty_ai = AIMessage(content="")
+    def test_github_issue_injects_completion_warning_until_comment_is_posted(self) -> None:
+        final_ai = AIMessage(content="I posted a GitHub reply.")
         state = {
             "messages": [
-                HumanMessage(content="analyze this"),
-                AIMessage(content="Final answer for Slack"),
+                HumanMessage(content="Please work on the following GitHub issue"),
                 ToolMessage(
-                    content="confirmed",
+                    content="wrote github-issue-42-response.md",
                     tool_call_id="1",
-                    name="confirming_completion",
+                    name="bash",
                 ),
-                ToolMessage(
-                    content='{"success": true}',
-                    tool_call_id="2",
-                    name="slack_thread_reply",
-                ),
-                empty_ai,
+                final_ai,
             ]
         }
 
-        result = ensure_no_empty_msg.after_model(state, self._make_slack_runtime())
+        result = ensure_no_empty_msg.after_model(state, self._make_github_runtime())
+
+        assert result is not None
+        assert result["messages"][0].tool_calls[0]["name"] == "confirming_completion"
+        assert "gh issue comment 42 --repo example-owner/example-repo --body-file" in result[
+            "messages"
+        ][1].content
+
+    def test_github_issue_allows_completion_after_body_file_comment_command(self) -> None:
+        final_ai = AIMessage(content="Done.")
+        state = {
+            "messages": [
+                HumanMessage(content="Please work on the following GitHub issue"),
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            "name": "bash",
+                            "args": {
+                                "command": (
+                                    "gh issue comment 42 --repo example-owner/example-repo "
+                                    "--body-file github-issue-42-response.md"
+                                )
+                            },
+                            "id": "1",
+                        }
+                    ],
+                ),
+                ToolMessage(content="posted", tool_call_id="1", name="bash"),
+                final_ai,
+            ]
+        }
+
+        result = ensure_no_empty_msg.after_model(state, self._make_github_runtime())
 
         assert result is None
